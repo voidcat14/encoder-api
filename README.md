@@ -4,60 +4,53 @@ A reusable, general-purpose audio/video encoding API for Geode mods and other co
 
 **Project ID:** `voidcat.encoder-api`
 
-The API is not tied to Geometry Dash streaming. Any compatible mod can submit video frames and audio samples, choose an encoder configuration, and select an output destination.
+Encoder API is deliberately independent of Geometry Dash capture and GD Stream. Any compatible client can submit video frames and audio samples and select an output destination. GD Stream is simply one client.
 
-## Design
+## Architecture
 
-Encoder API separates three things:
+- **Media input:** timestamped video frames and audio samples supplied by the caller.
+- **Encoding:** selectable codecs and encoder settings, implemented by pluggable platform/backend code.
+- **Output:** file/container, memory, or live RTMP/RTMPS output.
 
-1. **Media input** — video frames and audio samples supplied by the calling mod/application.
-2. **Encoding** — selectable video/audio codecs and configuration.
-3. **Output** — file, memory buffer, or a live network destination such as RTMP/RTMPS.
+The API should not require a Geode dependency for generic media processing beyond Geode's API-distribution mechanism. UI-specific helpers such as Node IDs belong in the client mod that actually modifies Geometry Dash menus.
 
-GD Stream is one client of this API. It captures Geometry Dash and submits its media to Encoder API. Other mods can use the same API for recordings, conversions, clips, or live streams without depending on GD Stream.
+## Intended capabilities
 
-## API capabilities planned
+- Video input: RGBA8 frames
+- Audio input: interleaved float32 PCM
+- Video codecs: H.264, H.265, VP9, AV1 (backend/platform dependent)
+- Audio codecs: AAC, Opus, MP3, PCM (backend/platform dependent)
+- Outputs: file, memory, RTMP, RTMPS
+- Session lifecycle, state/error reporting, statistics, and timestamped A/V submission
 
-- Video: H.264, H.265, VP9, AV1
-- Audio: AAC, Opus, MP3, PCM
-- Input: RGBA8 video frames and interleaved float32 PCM audio
-- Output: file, memory, RTMP, RTMPS
-- Session lifecycle, state/error reporting, and encoding statistics
-- Timestamped media submission for audio/video synchronization
-
-Codec availability will depend on the encoder backend and target platform. The API must report unsupported codecs/output types rather than pretending they work.
+Unsupported codecs and outputs must return explicit errors. The public API is not a promise that every codec is available on every platform.
 
 ## Current implementation status
 
-<blockquote>
-**Early development.** The current code defines the generic API, validates encoder configuration, manages encoder sessions, and exposes media submission functions. It does **not** yet contain actual codec implementations or output/muxing backends. `startEncoder()` returns an explicit backend-unavailable error. No video or audio is encoded or written yet.
-</blockquote>
+> **Early development.** The current code defines the generic API, validates configuration, manages encoder sessions, and exposes media submission functions. It does **not** yet contain actual codec implementations, muxers, or output backends. `startEncoder()` currently returns an explicit backend-unavailable error. No media is encoded or transmitted yet.
 
 Still required:
 - Real video and audio encoder backends
-- Container/muxer support for file output
+- Container muxers for file output
 - Memory output callbacks/buffers
-- RTMP and RTMPS network output with TLS
-- Platform-specific hardware acceleration and software fallback
-- Timestamp synchronization, queues/backpressure, and error handling
-- Automated tests using generated sample media
+- RTMP and RTMPS transport with TLS
+- Platform hardware acceleration and software fallback
+- Timestamp synchronization, bounded queues/backpressure, and error handling
+- Automated tests with generated sample media
 
 ## Use from another Geode mod
 
-Add the runtime dependency to your mod's `mod.json`:
+Add Encoder API as a required dependency in the client's `mod.json`:
 
 ```json
 {
   "dependencies": {
-    "voidcat.encoder-api": {
-      "version": ">=v0.1.0",
-      "importance": "required"
-    }
+    "voidcat.encoder-api": ">=v0.1.0"
   }
 }
 ```
 
-Include the public header:
+Geode CLI 1.4+ automatically installs dependency headers and linkable files from the Geode dependency package when configured. Include the public header:
 
 ```cpp
 #include <voidcat.encoder-api/include/EncoderAPI.hpp>
@@ -97,36 +90,39 @@ encoder::stopEncoder(encoderID);
 encoder::destroyEncoder(encoderID);
 ```
 
-This example demonstrates the intended API shape; it cannot encode yet until a backend is added.
+This demonstrates the intended API shape. Encoding remains unavailable until a backend is implemented and linked.
 
-## Output examples
+## Output configuration examples
 
-File:
 ```cpp
+// File output
 config.outputType = encoder::OutputType::File;
 config.output = "capture.mp4";
-```
 
-Memory:
-```cpp
+// Memory output
 config.outputType = encoder::OutputType::Memory;
-```
 
-RTMP:
-```cpp
+// RTMP output
 config.outputType = encoder::OutputType::RTMP;
 config.output = "rtmp://ingest.example/app";
 config.streamKey = streamKey;
-```
 
-RTMPS:
-```cpp
+// RTMPS output
 config.outputType = encoder::OutputType::RTMPS;
 config.output = "rtmps://ingest.example/app";
 config.streamKey = streamKey;
 ```
 
 Never hard-code or log real stream keys. Secure credential entry/storage is part of the remaining work.
+
+## Dependencies
+
+Encoder API itself does not depend on Node IDs or other UI mods: it is a general media API. A client that modifies Geometry Dash menus should add only the helpers it uses. GD Stream uses:
+
+- `voidcat.encoder-api` — generic encoding API
+- `geode.node-ids` — stable IDs for locating existing Geometry Dash menu nodes
+
+This avoids making every media-processing client install a Geometry Dash UI helper.
 
 ## Build
 
@@ -136,7 +132,7 @@ Requirements: compatible Geode SDK, Geode CLI, CMake 3.21+, and a C++23 compiler
 geode build
 ```
 
-GitHub Actions currently targets Windows, macOS, iOS, Android 32-bit, and Android 64-bit. A successful build only confirms the API layer compiles; it does not confirm that a platform can encode media.
+GitHub Actions targets Windows, macOS, iOS, Android 32-bit, and Android 64-bit. A successful build only confirms that the API layer compiles; it does not confirm that a platform can encode media.
 
 ## Project structure
 
