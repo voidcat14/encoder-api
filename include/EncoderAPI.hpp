@@ -33,28 +33,19 @@ namespace encoder {
         std::uint8_t audioChannels = 2;
     };
 
-    // Returns the API version when the API mod is loaded.
-    inline geode::Result<std::uint32_t> getAPIVersion()
-        GEODE_EVENT_EXPORT(&getAPIVersion, ());
-
-    // Creates a configured session. This does not begin network activity.
-    inline geode::Result<std::uint64_t> createSession(StreamConfig const& config)
-        GEODE_EVENT_EXPORT(&createSession, (config));
-
-    // Starts the session. Returns an error if no compatible streaming backend
-    // is available on the current platform.
-    inline geode::Result<> startSession(std::uint64_t sessionID)
-        GEODE_EVENT_EXPORT(&startSession, (sessionID));
-
-    inline geode::Result<> stopSession(std::uint64_t sessionID)
-        GEODE_EVENT_EXPORT(&stopSession, (sessionID));
-
-    inline geode::Result<> destroySession(std::uint64_t sessionID)
-        GEODE_EVENT_EXPORT(&destroySession, (sessionID));
-
-    inline geode::Result<StreamState> getState(std::uint64_t sessionID)
-        GEODE_EVENT_EXPORT(&getState, (sessionID));
-
-    inline geode::Result<std::string> getLastError(std::uint64_t sessionID)
-        GEODE_EVENT_EXPORT(&getLastError, (sessionID));
+    // Exported functions use Geode's event-based API mechanism. Every call can
+    // fail cleanly if the dependency is not loaded.
+    GEODE_EVENT_EXPORT(geode::Result<std::uint32_t>, getAPIVersion, (), ());
+    GEODE_EVENT_EXPORT(geode::Result<std::uint64_t>, createSession,
+        (StreamConfig const& config), (config));
+    GEODE_EVENT_EXPORT(geode::Result<>, startSession,
+        (std::uint64_t sessionID), (sessionID));
+    GEODE_EVENT_EXPORT(geode::Result<>, stopSession,
+        (std::uint64_t sessionID), (sessionID));
+    GEODE_EVENT_EXPORT(geode::Result<>, destroySession,
+        (std::uint64_t sessionID), (sessionID));
+    GEODE_EVENT_EXPORT(geode::Result<StreamState>, getState,
+        (std::uint64_t sessionID), (sessionID));
+    GEODE_EVENT_EXPORT(geode::Result<std::string>, getLastError,
+        (std::uint64_t sessionID), (sessionID));
 }
