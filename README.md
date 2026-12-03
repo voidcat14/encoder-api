@@ -1,91 +1,163 @@
 # Encoder API
 
-A Geode API mod for encoding video and audio and sending live streams to RTMP and RTMPS ingest servers. It is being developed for GD Stream, but is intended to be reusable by other Geode mods.
+**Encoder API** is a Geode dependency mod for GD mods that need a shared video/audio streaming interface. The project ID is `voidcat.encoder-api`.
 
-> **Development status:** The repository is being initialized. The API shown below is the planned integration shape, not a released or currently compilable interface. The exact header names and method signatures will be updated when the implementation lands.
+> [!WARNING]
+> **Early development — not ready for live streaming.** The first code drop implements the Geode API mod structure, session configuration/validation, and the cross-mod API declarations. The actual H.264/AAC encoders and RTMP/RTMPS network backend are not implemented yet. Calling `startSession()` currently returns a clear error instead of pretending to stream.
 
-## Planned features
+## Current implementation
 
-- RTMP and RTMPS streaming transports
+- Geode API mod metadata and public header packaging
+- Event-export API so dependent mods can call the provider safely
+- RTMP and RTMPS URL validation
+- Session creation, state queries, stop, and destroy
+- Configuration validation for video dimensions, frame rate, bitrate, and audio settings
+- Stream keys are held in memory only; the API does not log them
+
+## Planned streaming features
+
 - H.264 video encoding
 - AAC audio encoding
-- Hardware encoding when supported, with a software fallback where available
-- Start/stop controls, stream state, statistics, and error callbacks
-- A reusable interface so other Geode mods do not need to implement their own streaming backend
+- RTMP and RTMPS output
+- Hardware encoding when available, with software fallback where supported
+- Frame/audio submission, reconnect handling, stream statistics, and useful error callbacks
+- Windows and macOS first, with mobile support investigated after the desktop backend is stable
 
 ## Using Encoder API in Your Own Mod
 
-Encoder API is designed to be a dependency of another Geode mod. Your mod will configure a stream, create a session, send captured video/audio data to it, and stop the session when streaming ends.
+The API is designed to be consumed as a normal Geode dependency. Geode's dependency system provides the dependency's public headers and linkable binary to your project. See the [Geode dependency documentation](https://docs.geode-sdk.org/mods/dependencies) for the official details.
 
-### 1. Add Encoder API as a dependency
+### 1. Add the dependency to your mod.json
 
-Once Encoder API has a published Geode package, add its mod ID to your mod's mod.json dependencies. The planned mod ID is voidcat.encoder-api.
+Add the API dependency to your mod's existing `dependencies` object:
 
 ```json
 {
   "dependencies": {
-    "voidcat.encoder-api": {
-      "version": "*",
-      "importance": "required"
-    }
+    "voidcat.encoder-api": ">=v0.1.0"
   }
 }
 ```
 
-Use a released version constraint instead of * when your mod needs a specific compatible API version.
+The package must be published/installed before another mod can link against it. Until the first release exists, this repository's API is source code for development and testing.
 
-### 2. Include the API header
+### 2. Include the public header
 
-The planned public header is:
-
-```cpp
-#include <EncoderAPI.hpp>
-```
-
-### 3. Create and manage a stream
-
-The following illustrates the intended workflow. It is pseudocode for the planned API and will be replaced with a compile-tested example when the public interface is finalized.
+Geode dependency headers are included using the dependency ID as the prefix:
 
 ```cpp
-// Planned API example — not compilable yet.
-encoder::StreamConfig config;
-config.url = "rtmps://live.example.com/app";
-config.streamKey = getStreamKeySecurely();
-config.video.width = 1280;
-config.video.height = 720;
-config.video.fps = 60;
-config.video.bitrate = 4500000;
-
-auto session = encoder::StreamSession::create(config);
-
-session->setStateCallback([](encoder::StreamState state) {
-    // Update your mod's UI when the stream state changes.
-});
-
-session->setErrorCallback([](const encoder::StreamError& error) {
-    // Show a useful error message in your mod.
-});
-
-session->start();
-
-// Send captured video frames and audio samples to the session here.
-
-// When the user stops streaming:
-session->stop();
+#include <voidcat.encoder-api/include/EncoderAPI.hpp>
 ```
 
-### 4. Handle stream keys safely
+### 3. Create and manage a session
+
+This example uses the API as it currently exists. It compiles against the current header, but `startSession()` intentionally reports that the streaming backend is not ready yet.
+
+```cpp
+#include <voidcat.encoder-api/include/EncoderAPI.hpp>
+
+void setupStream() {
+    encoder::StreamConfig config;
+    config.url = "rtmps://live.example.com/app";
+    config.streamKey = loadStreamKeyFromUserSettings();
+
+    config.width = 1280;
+    config.height = 720;
+    config.fps = 60;
+    config.videoBitrate = 4'500'000;
+
+    auto created = encoder::createSession(config);
+    if (created.isErr()) {
+        geode::log::error("Encoder API: {}", created.unwrapErr());
+        return;
+    }
+
+    const auto sessionID = created.unwrap();
+
+    auto started = encoder::startSession(sessionID);
+    if (started.isErr()) {
+        geode::log::warn("Encoder API is not ready: {}", started.unwrapErr());
+
+        // Keep the session if you want to inspect its error, or destroy it.
+        auto error = encoder::getLastError(sessionID);
+        if (error.isOk()) {
+            geode::log::warn("Encoder API detail: {}", error.unwrap());
+        }
+
+        encoder::destroySession(sessionID);
+        return;
+    }
+
+    // When the user stops streaming:
+    encoder::stopSession(sessionID);
+    encoder::destroySession(sessionID);
+}
+```
+
+### 4. Check the API version
+
+You can check the API version before using newer features:
+
+```cpp
+auto version = encoder::getAPIVersion();
+if (version.isErr() || version.unwrap() < 1) {
+    geode::log::warn("Encoder API is missing or too old");
+    return;
+}
+```
+
+### 5. Handle stream keys safely
 
 Treat stream keys like passwords:
-- Do not hard-code a real stream key in source code.
-- Do not print stream keys in logs or error messages.
+
+- Never hard-code a real stream key in source code.
+- Never print stream keys in logs or error messages.
 - Do not include stream keys in crash reports.
-- Let the user enter and store their key using an appropriate secure settings mechanism.
+- Ask the user to enter their own key and store it using an appropriate secure settings mechanism.
+- Destroy sessions when they are no longer needed.
 
-### 5. Check compatibility
+## Building Encoder API
 
-The API is still under development. Platform support, dependency packaging, exact method signatures, and minimum compatible versions will be documented here as they are implemented. Do not ship a mod that depends on this API until a compatible release is available.
+Requirements:
 
-## Development
+- Geode SDK compatible with the version configured in `mod.json`
+- Geode CLI
+- CMake 3.21 or newer
+- C++23 compiler
 
-This repository is under active development. Build instructions and platform-specific dependency notes will be added as the implementation is established.
+Set the `GEODE_SDK` environment variable to your Geode SDK directory, then run:
+
+```sh
+geode build
+```
+
+Or use CMake directly:
+
+```sh
+cmake -B build
+cmake --build build --config RelWithDebInfo
+```
+
+The Geode package is generated by the Geode CMake integration. A successful compile only verifies the current API/session layer; it does **not** mean live streaming works yet.
+
+## Project layout
+
+```text
+encoder-api/
+├── include/
+│   └── EncoderAPI.hpp
+├── src/
+│   └── main.cpp
+├── CMakeLists.txt
+├── mod.json
+└── README.md
+```
+
+## Compatibility and status
+
+- Geode: `v6.1.0`
+- Geometry Dash target: `2.2091`
+- API version: `1` (initial, unstable development API)
+- Live streaming backend: not implemented yet
+
+Public API signatures may change before the first stable release. Do not ship a production mod against this pre-release API yet.
