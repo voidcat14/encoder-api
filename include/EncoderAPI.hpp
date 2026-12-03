@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Geode/loader/EventExport.hpp>
+#include <Geode/loader/Dispatch.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -64,32 +64,35 @@ namespace encoder {
         double droppedFrames = 0.0;
     };
 
-    GEODE_EVENT_EXPORT(geode::Result<std::uint32_t>, getAPIVersion, (), ());
-    GEODE_EVENT_EXPORT(geode::Result<std::uint64_t>, createEncoder,
-        (EncoderConfig const& config), (config));
-    GEODE_EVENT_EXPORT(geode::Result<>, startEncoder,
-        (std::uint64_t encoderID), (encoderID));
-    GEODE_EVENT_EXPORT(geode::Result<>, stopEncoder,
-        (std::uint64_t encoderID), (encoderID));
-    GEODE_EVENT_EXPORT(geode::Result<>, destroyEncoder,
-        (std::uint64_t encoderID), (encoderID));
-    GEODE_EVENT_EXPORT(geode::Result<EncoderState>, getEncoderState,
-        (std::uint64_t encoderID), (encoderID));
-    GEODE_EVENT_EXPORT(geode::Result<std::string>, getEncoderError,
-        (std::uint64_t encoderID), (encoderID));
-    GEODE_EVENT_EXPORT(geode::Result<EncoderStats>, getEncoderStats,
-        (std::uint64_t encoderID), (encoderID));
+    // These inline declarations use Geode's event-export mechanism so clients
+    // can call the API without depending on implementation symbols directly.
+    inline geode::Result<std::uint32_t> getAPIVersion()
+        GEODE_EVENT_EXPORT(&getAPIVersion, ());
+    inline geode::Result<std::uint64_t> createEncoder(EncoderConfig const& config)
+        GEODE_EVENT_EXPORT(&createEncoder, (config));
+    inline geode::Result<> startEncoder(std::uint64_t encoderID)
+        GEODE_EVENT_EXPORT(&startEncoder, (encoderID));
+    inline geode::Result<> stopEncoder(std::uint64_t encoderID)
+        GEODE_EVENT_EXPORT(&stopEncoder, (encoderID));
+    inline geode::Result<> destroyEncoder(std::uint64_t encoderID)
+        GEODE_EVENT_EXPORT(&destroyEncoder, (encoderID));
+    inline geode::Result<EncoderState> getEncoderState(std::uint64_t encoderID)
+        GEODE_EVENT_EXPORT(&getEncoderState, (encoderID));
+    inline geode::Result<std::string> getEncoderError(std::uint64_t encoderID)
+        GEODE_EVENT_EXPORT(&getEncoderError, (encoderID));
+    inline geode::Result<EncoderStats> getEncoderStats(std::uint64_t encoderID)
+        GEODE_EVENT_EXPORT(&getEncoderStats, (encoderID));
 
     // RGBA8 frame buffer; byteCount must equal width * height * 4.
     // Timestamps are in microseconds.
-    GEODE_EVENT_EXPORT(geode::Result<>, submitVideoFrame,
-        (std::uint64_t encoderID, std::uint8_t const* rgba, std::size_t byteCount,
-         std::uint64_t timestampUs),
-        (encoderID, rgba, byteCount, timestampUs));
+    inline geode::Result<> submitVideoFrame(
+        std::uint64_t encoderID, std::uint8_t const* rgba,
+        std::size_t byteCount, std::uint64_t timestampUs
+    ) GEODE_EVENT_EXPORT(&submitVideoFrame, (encoderID, rgba, byteCount, timestampUs));
 
     // Interleaved float32 PCM; sampleCount is the number of float values.
-    GEODE_EVENT_EXPORT(geode::Result<>, submitAudioSamples,
-        (std::uint64_t encoderID, float const* samples, std::size_t sampleCount,
-         std::uint64_t timestampUs),
-        (encoderID, samples, sampleCount, timestampUs));
+    inline geode::Result<> submitAudioSamples(
+        std::uint64_t encoderID, float const* samples,
+        std::size_t sampleCount, std::uint64_t timestampUs
+    ) GEODE_EVENT_EXPORT(&submitAudioSamples, (encoderID, samples, sampleCount, timestampUs));
 }
