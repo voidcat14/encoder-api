@@ -9,33 +9,42 @@
 #include <unordered_map>
 
 namespace {
-    struct Session {
-        encoder::StreamConfig config;
-        encoder::StreamState state = encoder::StreamState::Created;
-        encoder::StreamStats stats;
+    struct EncoderInstance {
+        encoder::EncoderConfig config;
+        encoder::EncoderState state = encoder::EncoderState::Created;
+        encoder::EncoderStats stats;
         std::string lastError;
     };
 
-    std::mutex g_sessionsMutex;
-    std::unordered_map<std::uint64_t, Session> g_sessions;
-    std::atomic<std::uint64_t> g_nextSessionID{1};
+    std::mutex g_encodersMutex;
+    std::unordered_map<std::uint64_t, EncoderInstance> g_encoders;
+    std::atomic<std::uint64_t> g_nextEncoderID{1};
 
-    bool isSupportedIngestURL(std::string const& url) {
-        return url.starts_with("rtmp://") || url.starts_with("rtmps://");
-    }
-
-    geode::Result<Session*> findSession(std::uint64_t id) {
-        auto it = g_sessions.find(id);
-        if (it == g_sessions.end()) {
-            return geode::Err("Unknown Encoder API session ID");
+    geode::Result<EncoderInstance*> findEncoder(std::uint64_t id) {
+        auto it = g_encoders.find(id);
+        if (it == g_encoders.end()) {
+            return geode::Err("Unknown Encoder API encoder ID");
         }
         return geode::Ok(&it->second);
     }
 
-    std::string const& backendUnavailableMessage() {
+    char const* outputTypeName(encoder::OutputType type) {
+        switch (type) {
+            case encoder::OutputType::File: return "file";
+            case encoder::OutputType::Memory: return "memory";
+            case encoder::OutputType::RTMP: return "RTMP";
+            case encoder::OutputType::RTMPS: return "RTMPS";
+        }
+        return "unknown";
+    }
+
+    std::string const& backendUnavailableMessage(encoder::OutputType type) {
         static const std::string message =
-            "The RTMP/RTMPS encoder backend is not included in this build yet.";
-        return message;
+            "No media encoding/output backend is linked in this build yet.";
+        static const std::string networkMessage =
+            "The media encoder and RTMP/RTMPS output backend are not implemented yet.";
+        return (type == encoder::OutputType::RTMP || type == encoder::OutputType::RTMPS)
+            ? networkMessage : message;
     }
 }
 
@@ -43,115 +52,125 @@ geode::Result<std::uint32_t> encoder::getAPIVersion() {
     return geode::Ok(API_VERSION);
 }
 
-geode::Result<std::uint64_t> encoder::createSession(StreamConfig const& config) {
-    if (!isSupportedIngestURL(config.url)) {
-        return geode::Err("Stream URL must start with rtmp:// or rtmps://");
-    }
-    if (config.streamKey.empty()) {
-        return geode::Err("Stream key cannot be empty");
-    }
+geode::Result<std::uint64_t> encoder::createEncoder(EncoderConfig const& config) {
     if (config.width < 16 || config.height < 16 ||
         config.width > 7680 || config.height > 4320) {
         return geode::Err("Video dimensions must be between 16x16 and 7680x4320");
     }
-    if (config.fps == 0 || config.fps > 120) {
-        return geode::Err("FPS must be between 1 and 120");
+    if (config.fps == 0 || config.fps > 240) {
+        return geode::Err("FPS must be between 1 and 240");
     }
-    if (config.videoBitrate < 100'000 || config.videoBitrate > 100'000'000) {
+    if (config.videoBitrate < 100'000 || config.videoBitrate > 200'000'000) {
         return geode::Err("Video bitrate is outside the supported configuration range");
     }
-    if (config.audioBitrate < 16'000 || config.audioBitrate > 512'000) {
+    if (config.audioBitrate < 8'000 || config.audioBitrate > 1'000'000) {
         return geode::Err("Audio bitrate is outside the supported configuration range");
     }
-    if (config.audioChannels == 0 || config.audioChannels > 2 ||
+    if (config.audioChannels == 0 || config.audioChannels > 8 ||
         config.audioSampleRate < 8'000 || config.audioSampleRate > 192'000) {
         return geode::Err("Invalid audio channel count or sample rate");
     }
 
-    auto id = g_nextSessionID.fetch_add(1, std::memory_order_relaxed);
-    std::scoped_lock lock(g_sessionsMutex);
-    g_sessions.emplace(id, Session{config});
+    if (config.outputType == OutputType::File && config.output.empty()) {
+        return geode::Err("A file output path is required");
+    }
+    if ((config.outputType == OutputType::RTMP ||
+         config.outputType == OutputType::RTMPS) && config.output.empty()) {
+        return geode::Err("An RTMP/RTMPS ingest URL is required");
+    }
+    if (config.outputType == OutputType::RTMP &&
+        !config.output.starts_with("rtmp://")) {
+        return geode::Err("RTMP output must use an rtmp:// URL");
+    }
+    if (config.outputType == OutputType::RTMPS &&
+        !config.output.starts_with("rtmps://")) {
+        return geode::Err("RTMPS output must use an rtmps:// URL");
+    }
+    if ((config.outputType == OutputType::RTMP ||
+         config.outputType == OutputType::RTMPS) && config.streamKey.empty()) {
+        return geode::Err("A stream key is required for network output");
+    }
+
+    auto id = g_nextEncoderID.fetch_add(1, std::memory_order_relaxed);
+    std::scoped_lock lock(g_encodersMutex);
+    g_encoders.emplace(id, EncoderInstance{config});
     return geode::Ok(id);
 }
 
-geode::Result<> encoder::startSession(std::uint64_t sessionID) {
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
-    session->state = StreamState::Failed;
-    session->lastError = backendUnavailableMessage();
-    return geode::Err(session->lastError);
+geode::Result<> encoder::startEncoder(std::uint64_t encoderID) {
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
+    instance->state = EncoderState::Failed;
+    instance->lastError = backendUnavailableMessage(instance->config.outputType);
+    return geode::Err(instance->lastError);
 }
 
-geode::Result<> encoder::stopSession(std::uint64_t sessionID) {
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
-    if (session->state == StreamState::Streaming ||
-        session->state == StreamState::Connecting) {
-        session->state = StreamState::Stopping;
-    }
-    session->state = StreamState::Stopped;
+geode::Result<> encoder::stopEncoder(std::uint64_t encoderID) {
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
+    instance->state = EncoderState::Completed;
     return geode::Ok();
 }
 
-geode::Result<> encoder::destroySession(std::uint64_t sessionID) {
-    std::scoped_lock lock(g_sessionsMutex);
-    if (g_sessions.erase(sessionID) == 0) {
-        return geode::Err("Unknown Encoder API session ID");
+geode::Result<> encoder::destroyEncoder(std::uint64_t encoderID) {
+    std::scoped_lock lock(g_encodersMutex);
+    if (g_encoders.erase(encoderID) == 0) {
+        return geode::Err("Unknown Encoder API encoder ID");
     }
     return geode::Ok();
 }
 
-geode::Result<encoder::StreamState> encoder::getState(std::uint64_t sessionID) {
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
-    return geode::Ok(session->state);
+geode::Result<encoder::EncoderState> encoder::getEncoderState(std::uint64_t encoderID) {
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
+    return geode::Ok(instance->state);
 }
 
-geode::Result<std::string> encoder::getLastError(std::uint64_t sessionID) {
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
-    return geode::Ok(session->lastError);
+geode::Result<std::string> encoder::getEncoderError(std::uint64_t encoderID) {
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
+    return geode::Ok(instance->lastError);
 }
 
-geode::Result<encoder::StreamStats> encoder::getStats(std::uint64_t sessionID) {
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
-    return geode::Ok(session->stats);
+geode::Result<encoder::EncoderStats> encoder::getEncoderStats(std::uint64_t encoderID) {
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
+    return geode::Ok(instance->stats);
 }
 
 geode::Result<> encoder::submitVideoFrame(
-    std::uint64_t sessionID, std::uint8_t const* rgba,
+    std::uint64_t encoderID, std::uint8_t const* rgba,
     std::size_t byteCount, std::uint64_t timestampUs
 ) {
     (void)timestampUs;
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
     if (!rgba) return geode::Err("Video frame pointer cannot be null");
 
-    const auto expected = static_cast<std::uint64_t>(session->config.width) *
-        static_cast<std::uint64_t>(session->config.height) * 4ULL;
+    const auto expected = static_cast<std::uint64_t>(instance->config.width) *
+        static_cast<std::uint64_t>(instance->config.height) * 4ULL;
     if (expected > std::numeric_limits<std::size_t>::max() ||
         byteCount != static_cast<std::size_t>(expected)) {
         return geode::Err("Video frame must contain exactly width * height * 4 RGBA bytes");
     }
-    if (session->state != StreamState::Streaming) {
-        return geode::Err("Cannot submit video frames unless the session is streaming");
+    if (instance->state != EncoderState::Encoding) {
+        return geode::Err("Cannot submit video frames unless the encoder is active");
     }
-    return geode::Err(backendUnavailableMessage());
+    return geode::Err(backendUnavailableMessage(instance->config.outputType));
 }
 
 geode::Result<> encoder::submitAudioSamples(
-    std::uint64_t sessionID, float const* samples,
+    std::uint64_t encoderID, float const* samples,
     std::size_t sampleCount, std::uint64_t timestampUs
 ) {
     (void)timestampUs;
-    std::scoped_lock lock(g_sessionsMutex);
-    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
+    std::scoped_lock lock(g_encodersMutex);
+    GEODE_UNWRAP_INTO(auto instance, findEncoder(encoderID));
     if (!samples || sampleCount == 0) {
         return geode::Err("Audio sample buffer cannot be null or empty");
     }
-    if (session->state != StreamState::Streaming) {
-        return geode::Err("Cannot submit audio unless the session is streaming");
+    if (instance->state != EncoderState::Encoding) {
+        return geode::Err("Cannot submit audio unless the encoder is active");
     }
-    return geode::Err(backendUnavailableMessage());
+    return geode::Err(backendUnavailableMessage(instance->config.outputType));
 }
