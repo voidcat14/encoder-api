@@ -1,0 +1,24 @@
+{
+  "geode": "v6.1.0",
+  "gd": {
+    "win": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091",
+    "android": "2.2091"
+  },
+  "id": "voidcat.encoder-api",
+  "name": "Encoder API",
+  "version": "v0.1.0",
+  "developer": "Voidcat",
+  "description": "A reusable Geode API for video/audio encoding and RTMP streaming.",
+  "api": {
+    "headers": [
+      "include/**"
+    ]
+  },
+  "tags": [
+    "developer",
+    "utility",
+    "online"
+  ]
+}
