@@ -4,14 +4,15 @@
 #include <Geode/Geode.hpp>
 
 #include <atomic>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
-#include <utility>
 
 namespace {
     struct Session {
         encoder::StreamConfig config;
         encoder::StreamState state = encoder::StreamState::Created;
+        encoder::StreamStats stats;
         std::string lastError;
     };
 
@@ -29,6 +30,12 @@ namespace {
             return geode::Err("Unknown Encoder API session ID");
         }
         return geode::Ok(&it->second);
+    }
+
+    std::string const& backendUnavailableMessage() {
+        static const std::string message =
+            "The RTMP/RTMPS encoder backend is not included in this build yet.";
+        return message;
     }
 }
 
@@ -53,6 +60,9 @@ geode::Result<std::uint64_t> encoder::createSession(StreamConfig const& config) 
     if (config.videoBitrate < 100'000 || config.videoBitrate > 100'000'000) {
         return geode::Err("Video bitrate is outside the supported configuration range");
     }
+    if (config.audioBitrate < 16'000 || config.audioBitrate > 512'000) {
+        return geode::Err("Audio bitrate is outside the supported configuration range");
+    }
     if (config.audioChannels == 0 || config.audioChannels > 2 ||
         config.audioSampleRate < 8'000 || config.audioSampleRate > 192'000) {
         return geode::Err("Invalid audio channel count or sample rate");
@@ -67,12 +77,8 @@ geode::Result<std::uint64_t> encoder::createSession(StreamConfig const& config) 
 geode::Result<> encoder::startSession(std::uint64_t sessionID) {
     std::scoped_lock lock(g_sessionsMutex);
     GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
-
-    // The session lifecycle and public API are in place. The FFmpeg-backed
-    // encoder/muxer is a separate implementation step and is not shipped yet.
     session->state = StreamState::Failed;
-    session->lastError =
-        "No streaming backend is available in this build. RTMP/RTMPS encoding is not implemented yet.";
+    session->lastError = backendUnavailableMessage();
     return geode::Err(session->lastError);
 }
 
@@ -105,4 +111,47 @@ geode::Result<std::string> encoder::getLastError(std::uint64_t sessionID) {
     std::scoped_lock lock(g_sessionsMutex);
     GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
     return geode::Ok(session->lastError);
+}
+
+geode::Result<encoder::StreamStats> encoder::getStats(std::uint64_t sessionID) {
+    std::scoped_lock lock(g_sessionsMutex);
+    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
+    return geode::Ok(session->stats);
+}
+
+geode::Result<> encoder::submitVideoFrame(
+    std::uint64_t sessionID, std::uint8_t const* rgba,
+    std::size_t byteCount, std::uint64_t timestampUs
+) {
+    (void)timestampUs;
+    std::scoped_lock lock(g_sessionsMutex);
+    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
+    if (!rgba) return geode::Err("Video frame pointer cannot be null");
+
+    const auto expected = static_cast<std::uint64_t>(session->config.width) *
+        static_cast<std::uint64_t>(session->config.height) * 4ULL;
+    if (expected > std::numeric_limits<std::size_t>::max() ||
+        byteCount != static_cast<std::size_t>(expected)) {
+        return geode::Err("Video frame must contain exactly width * height * 4 RGBA bytes");
+    }
+    if (session->state != StreamState::Streaming) {
+        return geode::Err("Cannot submit video frames unless the session is streaming");
+    }
+    return geode::Err(backendUnavailableMessage());
+}
+
+geode::Result<> encoder::submitAudioSamples(
+    std::uint64_t sessionID, float const* samples,
+    std::size_t sampleCount, std::uint64_t timestampUs
+) {
+    (void)timestampUs;
+    std::scoped_lock lock(g_sessionsMutex);
+    GEODE_UNWRAP_INTO(auto session, findSession(sessionID));
+    if (!samples || sampleCount == 0) {
+        return geode::Err("Audio sample buffer cannot be null or empty");
+    }
+    if (session->state != StreamState::Streaming) {
+        return geode::Err("Cannot submit audio unless the session is streaming");
+    }
+    return geode::Err(backendUnavailableMessage());
 }
