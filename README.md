@@ -1,5 +1,6 @@
 # Encoder API
 
+# note both mods were made by ai
 A reusable, general-purpose audio/video encoding API for Geode mods and other compatible native applications.
 
 **Project ID:** `voidcat.encoder-api`
